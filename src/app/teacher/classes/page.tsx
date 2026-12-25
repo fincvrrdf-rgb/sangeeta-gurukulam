@@ -837,6 +837,7 @@ function UpcomingClasses({
 }) {
   const [copied, setCopied] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  const [editing, setEditing] = useState<string | null>(null);
   const upcoming = classes
     .filter((c) => c.date >= today && !c.cancelled && c.students.length > 0)
     .sort((a, b) => a.start.localeCompare(b.start));
@@ -910,7 +911,13 @@ function UpcomingClasses({
             >
               WhatsApp
             </a>
-            {c.kind === 'extra' && (
+            <button
+              onClick={() => setEditing((k) => (k === c.key ? null : c.key))}
+              className="text-xs text-teal-700 border border-teal-300 rounded-lg px-2.5 py-1 hover:bg-teal-50"
+            >
+              {editing === c.key ? 'Close' : '✎ Change date / time'}
+            </button>
+            {(c.instanceId || (c.copyIds?.length ?? 0) > 0) && (
               <button
                 onClick={() => cancel(c)}
                 disabled={busy === c.key}
@@ -920,6 +927,19 @@ function UpcomingClasses({
               </button>
             )}
           </div>
+          {editing === c.key && c.students[0] && (
+            <div className="w-full">
+              <ClassEditor
+                cls={c}
+                student={c.students[0]}
+                apiFetch={apiFetch}
+                onSaved={async () => {
+                  setEditing(null);
+                  await onChanged();
+                }}
+              />
+            </div>
+          )}
         </li>
       ))}
     </ul>
