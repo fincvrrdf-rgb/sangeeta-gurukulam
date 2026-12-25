@@ -15,6 +15,7 @@ import type { QueryConstraint } from '@/lib/firebase/firestore';
 import { z } from 'zod';
 import { parseSchedule } from '@/lib/classes/student-schedule';
 import { classStudentIds, sameSlotKey, isCancelledClass, startMs, SAME_LESSON_WINDOW_MS } from '@/lib/classes/dedupe';
+import { evaluateHourBilling } from '@/lib/billing/hour-billing';
 import { loadLinkContext, resolveClassLink } from '@/lib/classes/links';
 
 export const dynamic = 'force-dynamic';
@@ -172,6 +173,20 @@ export async function GET(request: NextRequest) {
         groupSize: ids.length,
       };
     });
+
+    // Pay-after-N-hours students: once the hours are used up, the class link
+    // is withheld until they upload a payment screenshot
+    if (auth.role === 'student') {
+      const billing = await evaluateHourBilling(auth.uid);
+      if (billing?.linkLocked) {
+        instances = instances.map((i) => ({ ...i, meetLink: null, googleMeetLink: null, customMeetLink: null }) as typeof i);
+        return Response.json({
+          success: true,
+          instances,
+          paymentLock: { hoursSinceLastPayment: billing.hoursSinceLastPayment, everyHours: billing.everyHours },
+        });
+      }
+    }
 
     return Response.json({ success: true, instances });
   } catch (error) {

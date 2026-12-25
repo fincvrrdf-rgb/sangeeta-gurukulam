@@ -17,6 +17,7 @@ import { queryDocs, setDoc, deleteDoc, updateDoc, nowISO } from '@/lib/firebase/
 import { COLLECTIONS } from '@/domain/constants';
 import { parseSchedule, addMinutesHHMM, startFor, type StudentSchedule } from '@/lib/classes/student-schedule';
 import { DEFAULT_BATCH_MEET_LINKS } from '@/domain/constants';
+import { evaluateAllHourBilling } from '@/lib/billing/hour-billing';
 import type { ClassSlot } from '@/domain/types';
 import {
   loadBandCodes,
@@ -302,6 +303,9 @@ export async function POST(request: NextRequest) {
         }
       }
     }
+
+    // Pay-after-N-hours students: send any newly due "payment pending" notices
+    await evaluateAllHourBilling(profiles).catch((e) => console.error('[HOUR_BILLING]', e));
 
     return Response.json({
       success: true,

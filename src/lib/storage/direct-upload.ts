@@ -11,12 +11,14 @@ export async function uploadDirect(
   apiFetch: ApiFetch,
   request:
     | { kind: 'assessment'; assessmentId: string }
-    | { kind: 'recording'; teachingUnitId: string; weekOf: string },
+    | { kind: 'recording'; teachingUnitId: string; weekOf: string }
+    | { kind: 'payment'; cycleMonth: string },
   file: Blob,
   fileName: string,
   onProgress?: (pct: number) => void,
 ): Promise<{ path: string }> {
-  const contentType = file.type || (request.kind === 'assessment' ? 'video/mp4' : 'audio/webm');
+  const contentType = file.type
+    || (request.kind === 'assessment' ? 'video/mp4' : request.kind === 'payment' ? 'image/jpeg' : 'audio/webm');
   const res = await apiFetch('/api/files/direct-upload', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },

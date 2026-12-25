@@ -7,6 +7,7 @@
 
 import { NextRequest } from 'next/server';
 import { requireAuth, authErrorResponse } from '@/lib/auth/middleware';
+import { recordProofUploaded } from '@/lib/billing/hour-billing';
 import { createDoc, queryDocs, nowISO } from '@/lib/firebase/firestore';
 import { COLLECTIONS } from '@/domain/constants';
 import { writeAuditLog, extractRequestMeta } from '@/services/audit/log';
@@ -63,6 +64,9 @@ export async function POST(request: NextRequest) {
     if (storageProvider === 'supabase' && !storagePath.startsWith(`${auth.uid}/`)) {
       return Response.json({ error: 'Invalid storage path' }, { status: 400 });
     }
+    if (storageProvider === 'firebase' && !storagePath.startsWith(`payment_proofs/${auth.uid}/`)) {
+      return Response.json({ error: 'Invalid storage path' }, { status: 400 });
+    }
 
     // Create payment proof upload record
     const proofId = await createDoc(COLLECTIONS.PAYMENT_PROOF_UPLOADS, {
@@ -86,6 +90,9 @@ export async function POST(request: NextRequest) {
 
     // Update monthly payment status to proof_submitted
     await markProofSubmitted(auth.uid, cycleMonth, proofId, auth.uid);
+
+    // Pay-after-N-hours students: the screenshot brings the class link back
+    await recordProofUploaded(auth.uid).catch((e) => console.error('[HOUR_BILLING]', e));
 
     // Audit log
     const { ipAddress, userAgent } = extractRequestMeta(request);
