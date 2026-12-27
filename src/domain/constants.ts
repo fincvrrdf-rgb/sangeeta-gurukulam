@@ -249,6 +249,8 @@ export const COLLECTIONS = {
   RESOURCES: 'resources',
   PRACTICE_RECORDINGS: 'practice_recordings',
   RECORDING_REVIEWS: 'recording_reviews',
+  STUDENT_TASKS: 'student_tasks',
+  CLASS_NOTES: 'class_notes',
   LESSON_ASSESSMENTS: 'lesson_assessments',
   ASSESSMENT_RUBRICS: 'assessment_rubrics',
   PROGRESSION_STATUS: 'progression_status',

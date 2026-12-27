@@ -12,6 +12,7 @@ import Link from 'next/link';
 import { useAuthContext } from '@/components/layout/AuthProvider';
 import { WhatsAppNumberCard } from '@/components/profile/WhatsAppNumberCard';
 import { PaymentDueBanner } from '@/components/payment/PaymentDueBanner';
+import { TasksSummaryCard } from '@/components/tasks/TasksSummaryCard';
 
 interface PaymentSummary {
   consecutiveViolations: number;
@@ -101,6 +102,8 @@ export default function StudentDashboard() {
       <div className="px-4 py-6 space-y-8">
 
       <PaymentDueBanner />
+
+      <TasksSummaryCard />
 
       <WhatsAppNumberCard who="student" />
 

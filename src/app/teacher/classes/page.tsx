@@ -14,6 +14,7 @@ import { useEffect, useState } from 'react';
 import { useAuthContext } from '@/components/layout/AuthProvider';
 import { DAY_LABELS, describeSchedule, type StudentSchedule } from '@/lib/classes/student-schedule';
 import { mergeSameLessons } from '@/lib/classes/merge-lessons';
+import { TaskForm } from '@/components/tasks/TaskForm';
 
 interface StudentAttendance {
   studentId: string;
@@ -136,6 +137,7 @@ function StudentRow({
   onClassChanged: () => Promise<void>;
 }) {
   const [editingClass, setEditingClass] = useState(false);
+  const [notesOpen, setNotesOpen] = useState(false);
   const [status, setStatus] = useState(student.status ?? '');
   const [minutes, setMinutes] = useState(student.durationMinutes != null ? String(student.durationMinutes) : '');
   const [saving, setSaving] = useState(false);
@@ -209,6 +211,12 @@ function StudentRow({
         >
           {editingClass ? 'Close' : '✎ Change date / time'}
         </button>
+        <button
+          onClick={() => setNotesOpen((v) => !v)}
+          className="mt-1 ml-1 text-[11px] font-medium text-indigo-700 border border-indigo-300 rounded-md px-1.5 py-0.5 hover:bg-indigo-50"
+        >
+          {notesOpen ? 'Close' : '📝 Taught & tasks'}
+        </button>
       </td>
       <td className="px-3 py-2 whitespace-nowrap text-sm text-gray-600 tabular-nums">
         {cls.teacherJoinedAt ? istTime(cls.teacherJoinedAt) : <span className="text-gray-300">—</span>}
@@ -270,6 +278,13 @@ function StudentRow({
         {err && <p className="text-[11px] text-red-600 mt-0.5">{err}</p>}
       </td>
     </tr>
+    {notesOpen && (
+      <tr>
+        <td colSpan={6} className="px-3 pb-3">
+          <ClassNotesEditor cls={cls} student={student} apiFetch={apiFetch} />
+        </td>
+      </tr>
+    )}
     {editingClass && (
       <tr>
         <td colSpan={6} className="px-3 pb-3">
@@ -286,6 +301,98 @@ function StudentRow({
       </tr>
     )}
     </>
+  );
+}
+
+/** "What I taught today" for a class, plus tasks given in that class. */
+function ClassNotesEditor({ cls, student, apiFetch }: { cls: ClassJoins; student: StudentAttendance; apiFetch: ApiFetch }) {
+  const [instanceId, setInstanceId] = useState(student.recordInstanceId || cls.instanceId || '');
+  const [taught, setTaught] = useState('');
+  const [loaded, setLoaded] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [taskAdded, setTaskAdded] = useState(0);
+  const studentIds = cls.students.length ? cls.students.map((st) => st.studentId) : [student.studentId];
+
+  useEffect(() => {
+    if (!instanceId) { setLoaded(true); return; }
+    apiFetch(`/api/class-notes?classInstanceId=${encodeURIComponent(instanceId)}`)
+      .then((r) => (r.ok ? r.json() : { notes: [] }))
+      .then((d) => { setTaught(d.notes?.[0]?.taught ?? ''); setLoaded(true); })
+      .catch(() => setLoaded(true));
+  }, [instanceId, apiFetch]);
+
+  async function ensureInstance(): Promise<string> {
+    if (instanceId) return instanceId;
+    const er = await apiFetch('/api/classes/ensure', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ studentId: student.studentId, date: cls.date }),
+    });
+    const ej = await er.json().catch(() => ({}));
+    if (!er.ok || !ej.instanceId) throw new Error(ej.error ?? 'Could not create the class');
+    setInstanceId(ej.instanceId);
+    return ej.instanceId as string;
+  }
+
+  async function save() {
+    setSaving(true);
+    setMsg(null);
+    try {
+      const id = await ensureInstance();
+      const res = await apiFetch('/api/class-notes', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ classInstanceId: id, studentIds, date: cls.date, taught }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.error ?? 'Could not save');
+      setMsg({ ok: true, text: taught.trim() ? 'Saved — the student can see it in My Tasks.' : 'Note removed.' });
+    } catch (e) {
+      setMsg({ ok: false, text: e instanceof Error ? e.message : 'Could not save' });
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div className="space-y-3 bg-indigo-50/40 border border-indigo-100 rounded-lg px-3 py-3">
+      <label className="block text-xs font-medium text-gray-700">
+        What I taught in this class ({formatDay(cls.date)})
+        <textarea
+          value={taught}
+          onChange={(e) => setTaught(e.target.value)}
+          disabled={!loaded}
+          rows={3}
+          maxLength={4000}
+          placeholder="e.g. Started Geetham 1 (Sri Gananatha) — pallavi and first charanam; corrected Ri in Mayamalavagowla"
+          className="input text-sm py-1.5 px-2 mt-1 w-full resize-y"
+        />
+      </label>
+      <div className="flex items-center gap-2">
+        <button onClick={save} disabled={saving || !loaded} className="btn-primary text-xs px-3 py-1.5">
+          {saving ? 'Saving…' : 'Save note'}
+        </button>
+        {msg && <span className={`text-xs ${msg.ok ? 'text-green-700' : 'text-red-600'}`}>{msg.text}</span>}
+      </div>
+      <div className="pt-1 border-t border-indigo-100">
+        <p className="text-xs font-medium text-gray-700 mb-1.5">
+          Give a task from this class{taskAdded ? ` · ${taskAdded} added ✓` : ''}
+        </p>
+        {instanceId ? (
+          <TaskForm
+            students={cls.students.map((st) => ({ id: st.studentId, name: st.name }))}
+            defaultStudentIds={[student.studentId]}
+            classInstanceId={instanceId}
+            classDate={cls.date}
+            apiFetch={apiFetch}
+            onCreated={() => setTaskAdded((n) => n + 1)}
+          />
+        ) : (
+          <p className="text-xs text-gray-500">Save a note first to give tasks for this class.</p>
+        )}
+      </div>
+    </div>
   );
 }
 
