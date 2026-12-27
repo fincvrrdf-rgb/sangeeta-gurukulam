@@ -16,6 +16,7 @@ import { NextRequest } from 'next/server';
 import { requireAuth, authErrorResponse } from '@/lib/auth/middleware';
 import { queryDocs } from '@/lib/firebase/firestore';
 import { adminAuth } from '@/lib/firebase/admin';
+import { seedDefaultHourBilling } from '@/lib/billing/hour-billing';
 import { COLLECTIONS } from '@/domain/constants';
 import { loadBandCodes, batchKey, classKey, classStudentIds, sameSlotKey, isCancelledClass, startMs, SAME_LESSON_WINDOW_MS } from '@/lib/classes/dedupe';
 import { parseSchedule, startFor, addMinutesHHMM, type StudentSchedule } from '@/lib/classes/student-schedule';
@@ -105,6 +106,8 @@ export async function GET(request: NextRequest) {
       queryDocs<Doc>(COLLECTIONS.STUDENT_PROFILES, []),
     ]);
     const linkCtx = await loadLinkContext(profiles);
+    // Pay-after-N-hours defaults for this teacher's students (one time only)
+    await seedDefaultHourBilling(profiles);
 
     // Active students
     const studentsByBatch = new Map<string, string[]>();

@@ -3,14 +3,17 @@
  *
  * Lets the student upload a payment screenshot or PDF receipt.
  * File is uploaded to Firebase Storage at /payment_proofs/{uid}/{month}/{filename},
- * then the download URL and metadata are POSTed to /api/payment/proof.
+ * then the storage path and metadata are POSTed to /api/payment/proof.
  */
 
 'use client';
 
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { useAuthContext } from '@/components/layout/AuthProvider';
-import { uploadFile } from '@/lib/storage/upload-client';
+import { uploadDirect } from '@/lib/storage/direct-upload';
+import { ref as storageRef, uploadBytesResumable } from 'firebase/storage';
+import { storage } from '@/lib/firebase/client';
+import { STORAGE_PATHS } from '@/domain/constants';
 
 type UploadStage = 'idle' | 'uploading' | 'saving' | 'success' | 'error';
 
@@ -78,8 +81,30 @@ export default function UploadPaymentPage() {
     setProgress(0);
 
     try {
-      // 1. Upload to Supabase Storage (private bucket)
-      const uploaded = await uploadFile(apiFetch, { kind: 'payment', cycleMonth }, file, setProgress);
+      // 1. Upload straight into Firebase Storage (a session the server starts),
+      //    falling back to the Firebase client SDK
+      let storagePath: string;
+      try {
+        ({ path: storagePath } = await uploadDirect(apiFetch, { kind: 'payment', cycleMonth }, file, file.name, setProgress));
+      } catch (primaryErr) {
+        console.warn('Direct upload failed, trying the Firebase SDK', primaryErr);
+        setProgress(0);
+        storagePath = STORAGE_PATHS.paymentProof(user.uid, cycleMonth, `${Date.now()}_${file.name}`);
+        const path = storagePath;
+        await new Promise<void>((resolve, reject) => {
+          const task = uploadBytesResumable(storageRef(storage, path), file, { contentType: file.type || 'image/jpeg' });
+          task.on(
+            'state_changed',
+            (snap) => setProgress(Math.round((snap.bytesTransferred / Math.max(1, snap.totalBytes)) * 100)),
+            (err) => reject(new Error(
+              (err as { code?: string }).code === 'storage/unauthorized'
+                ? 'Upload permission is being set up for your account — please wait a minute and try again.'
+                : `Upload failed — ${primaryErr instanceof Error ? primaryErr.message : 'upload could not start'} (backup: ${err.message})`,
+            )),
+            () => resolve(),
+          );
+        });
+      }
 
       // 2. Save metadata to API
       setStage('saving');
@@ -88,8 +113,8 @@ export default function UploadPaymentPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           cycleMonth,
-          storagePath: uploaded.path,
-          storageProvider: 'supabase',
+          storagePath,
+          storageProvider: 'firebase',
           fileName: file.name,
           mimeType: file.type,
           fileSizeBytes: file.size,

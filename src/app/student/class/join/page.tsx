@@ -63,6 +63,7 @@ export default function JoinClassPage() {
   const [error, setError] = useState('');
   const [noBatch, setNoBatch] = useState(false);
   const [attendanceMsg, setAttendanceMsg] = useState<string | null>(null);
+  const [paymentLock, setPaymentLock] = useState<{ hoursSinceLastPayment: number; everyHours: number | null } | null>(null);
 
   useEffect(() => {
     const from = todayIST();
@@ -72,6 +73,7 @@ export default function JoinClassPage() {
       .then((data) => {
         setInstances(data.instances ?? []);
         if (data.noBatch) setNoBatch(true);
+        setPaymentLock(data.paymentLock ?? null);
       })
       .catch(() => setError('Could not load your classes'))
       .finally(() => setLoading(false));
@@ -169,7 +171,17 @@ export default function JoinClassPage() {
             {isLive && <span className="badge badge-success flex-shrink-0">Live Now</span>}
           </div>
 
-          {joinLink ? (
+          {paymentLock ? (
+            <div className="rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 space-y-2">
+              <p className="text-sm font-semibold text-amber-900">💰 Payment pending</p>
+              <p className="text-sm text-amber-800">
+                You have completed {paymentLock.hoursSinceLastPayment} hours of classes since your last payment
+                {paymentLock.everyHours ? ` (payment is due every ${paymentLock.everyHours} hours)` : ''}.
+                Please make your payment and upload the screenshot — your class link will appear here as soon as it is uploaded.
+              </p>
+              <a href="/student/payment/upload" className="btn-primary text-sm inline-block">Upload payment screenshot</a>
+            </div>
+          ) : joinLink ? (
             <>
               <button onClick={() => handleJoin(joinLink)} className="btn-primary w-full text-center">
                 {isLive ? '🔴 Join Class — Google Meet' : 'Join Class — Google Meet'}

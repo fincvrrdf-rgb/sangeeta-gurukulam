@@ -16,6 +16,7 @@
 
 import { NextRequest } from 'next/server';
 import { requireAuth, authErrorResponse } from '@/lib/auth/middleware';
+import { evaluateHourBilling } from '@/lib/billing/hour-billing';
 import { createDoc, updateDoc, getDoc, queryDocs, nowISO } from '@/lib/firebase/firestore';
 import { COLLECTIONS } from '@/domain/constants';
 import { computeAttendanceViolation } from '@/services/attendance/violation';
@@ -266,6 +267,9 @@ export async function POST(request: NextRequest) {
         compulsoryTriggered: counterResult.compulsoryTriggered,
       });
     }
+
+    // Pay-after-N-hours students: tell them (once) when a payment falls due
+    await Promise.all([...new Set(results.map((r) => r.studentId))].map((sid) => evaluateHourBilling(sid)));
 
     // Return batch results; for single-record callers, also include top-level fields for compat
     const first = results[0];

@@ -7,6 +7,7 @@
 
 import { NextRequest } from 'next/server';
 import { requireAuth, authErrorResponse } from '@/lib/auth/middleware';
+import { recordProofReviewed } from '@/lib/billing/hour-billing';
 import { getDoc, updateDoc, nowISO } from '@/lib/firebase/firestore';
 import { COLLECTIONS } from '@/domain/constants';
 import { writeAuditLog, extractRequestMeta } from '@/services/audit/log';
@@ -42,7 +43,8 @@ export async function POST(
       return Response.json({ error: 'Payment proof not found' }, { status: 404 });
     }
 
-    if (proof.status !== 'pending_review') {
+    // New uploads are saved as 'submitted' (older code used 'pending_review')
+    if (String(proof.status) !== 'pending_review' && String(proof.status) !== 'submitted') {
       return Response.json({ error: `Proof has already been ${proof.status}` }, { status: 400 });
     }
 
@@ -60,6 +62,9 @@ export async function POST(
     if (action === 'approve') {
       await markPaid(proof.studentId, proof.cycleMonth, auth.uid, notes ?? 'Payment proof approved');
     }
+
+    // Pay-after-N-hours students: approved = paid; rejected = class link locked again
+    await recordProofReviewed(proof.studentId, action === 'approve').catch((e) => console.error('[HOUR_BILLING]', e));
 
     // Audit log
     const { ipAddress, userAgent } = extractRequestMeta(request);

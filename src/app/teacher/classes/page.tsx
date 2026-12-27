@@ -437,6 +437,8 @@ function StudentTable({
             </button>
           </p>
           <MeetLinkLine sheet={sheet} apiFetch={apiFetch} onSaved={onScheduleSaved} />
+          {/* Remounts (refreshes) when attendance or minutes change */}
+          <PaymentLine key={`${sheet.studentId}|${present.length}|${minutes}`} studentId={sheet.studentId} apiFetch={apiFetch} />
         </div>
         <p className="text-sm text-charcoal">
           <span className="font-semibold">{present.length}</span>
@@ -611,6 +613,126 @@ function StudentEditor({
   );
 }
 
+interface BillingInfo {
+  enabled: boolean;
+  everyHours: number | null;
+  since: string | null;
+  hoursSinceLastPayment: number;
+  paidBlocks: number;
+  pending: boolean;
+  awaitingReview: boolean;
+  linkLocked: boolean;
+}
+
+/** Pay-after-N-hours for one student: hours since last payment, pending state, controls. */
+function PaymentLine({ studentId, apiFetch }: { studentId: string; apiFetch: ApiFetch }) {
+  const [info, setInfo] = useState<BillingInfo | null>(null);
+  const [editing, setEditing] = useState(false);
+  const [hours, setHours] = useState('');
+  const [since, setSince] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+
+  useEffect(() => {
+    apiFetch(`/api/students/${studentId}/billing`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: BillingInfo | null) => {
+        setInfo(d);
+        if (d?.everyHours) setHours(String(d.everyHours));
+        if (d?.since) setSince(d.since);
+      })
+      .catch(() => setInfo(null));
+  }, [studentId, apiFetch]);
+
+  async function call(url: string, method: string, body: unknown) {
+    setBusy(true);
+    setErr(null);
+    try {
+      const res = await apiFetch(url, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.error ?? 'Could not save');
+      setInfo(json);
+      setEditing(false);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Could not save');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (!info) return null;
+  return (
+    <div className="text-xs text-gray-600 space-y-1">
+      <p className="flex items-center gap-2 flex-wrap">
+        <span>💰</span>
+        {info.enabled ? (
+          <>
+            <span>
+              Pay every <strong>{info.everyHours} h</strong> · <strong>{info.hoursSinceLastPayment} h</strong> since last payment
+            </span>
+            {info.pending && info.linkLocked && <span className="badge badge-error">Payment pending · class link hidden</span>}
+            {info.awaitingReview && <span className="badge badge-warning">Screenshot uploaded · check Payments</span>}
+            {info.pending && (
+              <button
+                onClick={() => call(`/api/students/${studentId}/billing/paid`, 'POST', {})}
+                disabled={busy}
+                className="text-teal-700 font-semibold hover:text-teal-900"
+              >
+                ✓ Payment received
+              </button>
+            )}
+            {!info.pending && info.paidBlocks > 0 && (
+              <button
+                onClick={() => confirm('Undo the last payment?') && call(`/api/students/${studentId}/billing/paid`, 'POST', { undo: true })}
+                disabled={busy}
+                className="text-gray-400 hover:text-gray-600"
+              >
+                Undo last payment
+              </button>
+            )}
+          </>
+        ) : (
+          <span className="text-gray-400">Monthly payment</span>
+        )}
+        <button onClick={() => setEditing((v) => !v)} className="text-teal-600 hover:text-teal-800 font-medium">
+          {editing ? 'Close' : info.enabled ? 'Change' : 'Pay after hours'}
+        </button>
+      </p>
+      {editing && (
+        <div className="flex items-end gap-3 flex-wrap bg-gray-50 rounded-lg px-3 py-2">
+          <label className="text-xs text-gray-600">
+            Payment due every (hours)
+            <input type="number" min={0.5} step={0.5} value={hours} onChange={(e) => setHours(e.target.value)}
+              className="input text-sm py-1 px-2 w-24 mt-1 block" />
+          </label>
+          <label className="text-xs text-gray-600">
+            Count classes from (last payment)
+            <input type="date" value={since} onChange={(e) => setSince(e.target.value)} className="input text-sm py-1 px-2 mt-1 block" />
+          </label>
+          <button
+            onClick={() => call(`/api/students/${studentId}/billing`, 'PUT', { everyHours: Number(hours), ...(since ? { since } : {}) })}
+            disabled={busy || !(Number(hours) > 0)}
+            className="btn-primary text-xs px-3 py-1.5"
+          >
+            {busy ? 'Saving…' : 'Save'}
+          </button>
+          {info.enabled && (
+            <button onClick={() => call(`/api/students/${studentId}/billing`, 'PUT', { everyHours: null })} disabled={busy}
+              className="text-xs text-red-500 hover:text-red-700">
+              Turn off
+            </button>
+          )}
+          <p className="w-full text-[11px] text-gray-400">
+            Hours are the minutes you enter on each class (or the class length), for classes marked attended or late.
+            When they reach this number the student is told payment is pending and their class link is hidden until they upload a payment screenshot.
+          </p>
+        </div>
+      )}
+      {err && <p className="text-xs text-red-600">{err}</p>}
+    </div>
+  );
+}
+
 function MeetLinkLine({
   sheet,
   apiFetch,
@@ -715,6 +837,7 @@ function UpcomingClasses({
 }) {
   const [copied, setCopied] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  const [editing, setEditing] = useState<string | null>(null);
   const upcoming = classes
     .filter((c) => c.date >= today && !c.cancelled && c.students.length > 0)
     .sort((a, b) => a.start.localeCompare(b.start));
@@ -788,7 +911,13 @@ function UpcomingClasses({
             >
               WhatsApp
             </a>
-            {c.kind === 'extra' && (
+            <button
+              onClick={() => setEditing((k) => (k === c.key ? null : c.key))}
+              className="text-xs text-teal-700 border border-teal-300 rounded-lg px-2.5 py-1 hover:bg-teal-50"
+            >
+              {editing === c.key ? 'Close' : '✎ Change date / time'}
+            </button>
+            {(c.instanceId || (c.copyIds?.length ?? 0) > 0) && (
               <button
                 onClick={() => cancel(c)}
                 disabled={busy === c.key}
@@ -798,6 +927,19 @@ function UpcomingClasses({
               </button>
             )}
           </div>
+          {editing === c.key && c.students[0] && (
+            <div className="w-full">
+              <ClassEditor
+                cls={c}
+                student={c.students[0]}
+                apiFetch={apiFetch}
+                onSaved={async () => {
+                  setEditing(null);
+                  await onChanged();
+                }}
+              />
+            </div>
+          )}
         </li>
       ))}
     </ul>
