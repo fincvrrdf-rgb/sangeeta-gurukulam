@@ -135,7 +135,7 @@ function statusFrom(b: HourBilling | null, minutes: number): BillingStatus {
 
 /** Current billing status for a student (no side effects). */
 export async function billingStatus(studentId: string, profile?: Record<string, unknown> | null): Promise<BillingStatus> {
-  const p = profile ?? (await getDoc<Record<string, unknown>>(COLLECTIONS.STUDENT_PROFILES, studentId));
+  const p = profile ? await applyDec6Payment(studentId, profile) : await loadProfile(studentId);
   const b = parseHourBilling(p?.hourBilling);
   if (!b) return statusFrom(null, 0);
   return statusFrom(b, await minutesTaught(studentId, b.since, p));
@@ -148,7 +148,7 @@ export async function billingStatus(studentId: string, profile?: Record<string, 
  */
 export async function evaluateHourBilling(studentId: string): Promise<BillingStatus | null> {
   try {
-    const profile = await getDoc<Record<string, unknown>>(COLLECTIONS.STUDENT_PROFILES, studentId);
+    const profile = await loadProfile(studentId);
     const b = parseHourBilling(profile?.hourBilling);
     if (!b || profile?.isActive === false || profile?.deletedAt) return statusFrom(null, 0);
     const status = statusFrom(b, await minutesTaught(studentId, b.since, profile));
@@ -194,7 +194,7 @@ export async function evaluateHourBilling(studentId: string): Promise<BillingSta
 
 /** Teacher received the payment (cash/UPI/approved screenshot): all due hours are paid. */
 export async function markHoursPaid(studentId: string, undo = false): Promise<BillingStatus> {
-  const profile = await getDoc<Record<string, unknown>>(COLLECTIONS.STUDENT_PROFILES, studentId);
+  const profile = await loadProfile(studentId);
   const b = parseHourBilling(profile?.hourBilling);
   if (!b) return statusFrom(null, 0);
   const status = statusFrom(b, await minutesTaught(studentId, b.since, profile));
@@ -210,7 +210,7 @@ export async function markHoursPaid(studentId: string, undo = false): Promise<Bi
 
 /** Student uploaded a payment screenshot: unlock the class link for what's due now. */
 export async function recordProofUploaded(studentId: string): Promise<void> {
-  const profile = await getDoc<Record<string, unknown>>(COLLECTIONS.STUDENT_PROFILES, studentId);
+  const profile = await loadProfile(studentId);
   const b = parseHourBilling(profile?.hourBilling);
   if (!b) return;
   const status = statusFrom(b, await minutesTaught(studentId, b.since, profile));
@@ -221,7 +221,7 @@ export async function recordProofUploaded(studentId: string): Promise<void> {
 
 /** Teacher reviewed a screenshot: approved = paid; rejected = link locked again. */
 export async function recordProofReviewed(studentId: string, approved: boolean): Promise<void> {
-  const profile = await getDoc<Record<string, unknown>>(COLLECTIONS.STUDENT_PROFILES, studentId);
+  const profile = await loadProfile(studentId);
   const b = parseHourBilling(profile?.hourBilling);
   if (!b) return;
   if (approved) {
@@ -238,7 +238,8 @@ export async function recordProofReviewed(studentId: string, approved: boolean):
 
 /**
  * One-time defaults the teacher asked for (Nov 2026): Akshayini pays after
- * every 4 hours, Divya after every 8, counting from 1 November. Applied only
+ * every 4 hours, Divya after every 8. Both paid on 6 Dec 2026, so counting
+ * starts then. Applied only
  * to a student with no payment setting yet, and only once (hourBillingSeeded),
  * so anything the teacher sets later is never overwritten.
  */
@@ -246,10 +247,11 @@ const DEFAULT_HOUR_BILLING: { match: RegExp; everyHours: number }[] = [
   { match: /akshayini/i, everyHours: 4 },
   { match: /divya/i, everyHours: 8 },
 ];
-const DEFAULT_SINCE = '2026-11-01';
+const DEFAULT_SINCE = '2026-12-06';
 
 export async function seedDefaultHourBilling(profiles: Doc[]): Promise<void> {
   for (const p of profiles) {
+    if (p.hourBilling) await applyDec6Payment(p.id, p);
     if (p.hourBilling || p.hourBillingSeeded || p.isActive === false || p.deletedAt) continue;
     const rule = DEFAULT_HOUR_BILLING.find((r) => r.match.test(String(p.fullName ?? '')));
     if (!rule) continue;
@@ -267,4 +269,25 @@ export async function evaluateAllHourBilling(profiles: Doc[]): Promise<void> {
   for (const p of fresh) {
     if (p.hourBilling && p.isActive !== false && !p.deletedAt) await evaluateHourBilling(p.id);
   }
+}
+
+/**
+ * Both students paid on 6 Dec 2026 (Divya for 8 hours, Akshayini for 4).
+ * Profiles that still carry the first default (counting from 1 Nov) move to
+ * counting from 6 Dec with nothing outstanding — once only, and never for a
+ * setting the teacher has changed.
+ */
+async function applyDec6Payment(id: string, profile: Record<string, unknown>): Promise<Record<string, unknown>> {
+  const hb = profile.hourBilling as Record<string, unknown> | null | undefined;
+  if (!hb || hb.since !== '2026-11-01' || profile.hourBillingDec6Applied) return profile;
+  if (!DEFAULT_HOUR_BILLING.some((r) => r.match.test(String(profile.fullName ?? '')))) return profile;
+  const next = { ...hb, since: DEFAULT_SINCE, paidBlocks: 0, proofBlocks: 0, notifiedBlocks: 0, lastPaidAt: '2026-12-06T00:00:00+05:30' };
+  await updateDoc(COLLECTIONS.STUDENT_PROFILES, id, { hourBilling: next, hourBillingDec6Applied: true })
+    .catch((e) => console.error('[HOUR_BILLING_DEC6]', id, e));
+  return { ...profile, hourBilling: next, hourBillingDec6Applied: true };
+}
+
+async function loadProfile(studentId: string): Promise<Record<string, unknown> | null> {
+  const p = await getDoc<Record<string, unknown>>(COLLECTIONS.STUDENT_PROFILES, studentId);
+  return p ? applyDec6Payment(studentId, p) : null;
 }
