@@ -26,9 +26,10 @@ interface Recording {
   submittedAt: string | null;
   createdAt: string;
   // Review fields (present when status === 'reviewed')
-  reviewStatus?: 'accepted' | 'needs_improvement' | 'incomplete';
+  reviewStatus?: 'accepted' | 'needs_improvement' | 'rejected' | 'incomplete';
   reviewFeedback?: string | null;
   reviewScore?: number | null;
+  reviewScores?: { pitchScore?: number; rhythmScore?: number } | null;
   lastReviewedAt?: string | null;
 }
 
@@ -69,7 +70,7 @@ function ReviewStatusBadge({
   if (reviewStatus === 'needs_improvement') {
     return <span className="badge badge-warning">Needs Improvement</span>;
   }
-  return <span className="badge badge-error">Incomplete</span>;
+  return <span className="badge badge-error">{reviewStatus === 'rejected' ? 'Not accepted' : 'Incomplete'}</span>;
 }
 
 function SkeletonRow() {
@@ -186,7 +187,13 @@ export default function PracticeHistoryPage() {
                       Teacher Feedback
                     </p>
                     <div className="flex items-center gap-2">
-                      {rec.reviewScore != null && (
+                      {rec.reviewScores?.pitchScore != null && (
+                        <span className="text-xs font-bold text-green-700">Pitch {rec.reviewScores.pitchScore}/10</span>
+                      )}
+                      {rec.reviewScores?.rhythmScore != null && (
+                        <span className="text-xs font-bold text-green-700">Rhythm {rec.reviewScores.rhythmScore}/10</span>
+                      )}
+                      {rec.reviewScore != null && rec.reviewScores == null && (
                         <span className="text-xs font-bold text-green-700">
                           Score: {rec.reviewScore}
                         </span>

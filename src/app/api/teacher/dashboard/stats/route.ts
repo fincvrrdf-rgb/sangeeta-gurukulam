@@ -33,8 +33,9 @@ export async function GET(request: NextRequest) {
           { type: 'where', field: 'scheduledStartTime',  op: '<=', value: dayEnd },
         ]),
         // Recordings waiting for teacher review
+        // New recordings are status 'submitted' (reviewStatus is only set on review)
         queryDocs<Record<string, unknown>>(COLLECTIONS.PRACTICE_RECORDINGS, [
-          { type: 'where', field: 'reviewStatus', op: '==', value: 'submitted' },
+          { type: 'where', field: 'status', op: '==', value: 'submitted' },
         ]),
         // Draft reports (not yet published to student)
         queryDocs<Record<string, unknown>>(COLLECTIONS.WEEKLY_REPORTS, [

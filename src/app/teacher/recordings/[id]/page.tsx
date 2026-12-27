@@ -150,14 +150,15 @@ export default function RecordingReviewPage() {
   }
 
   async function handleAiCheck() {
-    if (!audioUrl) return;
     setError(null);
     try {
       setAiRunning('Downloading audio…');
-      const audioRes = await fetch(audioUrl).catch(() => {
-        throw new Error('The browser could not download this recording for checking (older storage). New recordings are checked automatically when submitted.');
-      });
-      if (!audioRes.ok) throw new Error(`Could not download the audio (${audioRes.status})`);
+      // Through our server: the browser can't read the file straight from Storage
+      const audioRes = await apiFetch(`/api/recordings/${id}/audio`);
+      if (!audioRes.ok) {
+        const body = await audioRes.json().catch(() => ({}));
+        throw new Error(body.error ?? `Could not download the audio (${audioRes.status})`);
+      }
       const buf = await audioRes.arrayBuffer();
       const analysis = await analyzeRecording(buf, saHzOf(aiSa), aiRaga || null, (p) =>
         setAiRunning(`Checking pitch… ${Math.round(p * 100)}%`),
@@ -297,7 +298,7 @@ export default function RecordingReviewPage() {
         </div>
         <button
           onClick={handleAiCheck}
-          disabled={!!aiRunning || !audioUrl}
+          disabled={!!aiRunning || !recording?.storagePath}
           className="btn-secondary text-sm"
         >
           {aiRunning ?? (aiReview ? '🎵 Re-run AI check' : '🎵 Run AI check')}

@@ -10,6 +10,7 @@ import { requireAuth, authErrorResponse } from '@/lib/auth/middleware';
 import { createDoc, getDoc, updateDoc, nowISO } from '@/lib/firebase/firestore';
 import { COLLECTIONS } from '@/domain/constants';
 import { writeAuditLog, extractRequestMeta } from '@/services/audit/log';
+import { createNotification } from '@/services/notifications/create';
 import { z } from 'zod';
 
 const ReviewRecordingSchema = z.object({
@@ -58,6 +59,8 @@ export async function POST(
       status: 'reviewed',
       reviewStatus: status,
       reviewFeedback: feedback ?? null,
+      // Scores out of 10 the teacher gave (shown on the student's history)
+      reviewScores: scores ?? null,
       lastReviewId: reviewId,
       lastReviewedAt: nowISO(),
       lastReviewedBy: auth.uid,
@@ -75,6 +78,20 @@ export async function POST(
       ipAddress,
       userAgent,
     });
+
+    // Tell the student their recording was reviewed (never fails the review)
+    const rec = recording as Record<string, unknown>;
+    const verdict = status === 'accepted' ? 'accepted' : status === 'needs_improvement' ? 'needs a little more work' : 'not accepted yet';
+    await createNotification({
+      recipientId: String(rec.studentId),
+      type: 'RECORDING_REVIEWED',
+      title: 'Your recording was reviewed',
+      body: `Your teacher reviewed your practice recording: ${verdict}.` + (feedback ? ` Feedback: ${feedback.slice(0, 200)}` : ''),
+      referenceType: 'practice_recording',
+      referenceId: recordingId,
+      actionUrl: '/student/practice/history',
+      actionLabel: 'See feedback',
+    }).catch((e) => console.error('[RECORDING_REVIEW_NOTIFY]', recordingId, e));
 
     return Response.json({ success: true, reviewId, status });
   } catch (error) {
