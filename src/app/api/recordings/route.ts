@@ -149,9 +149,15 @@ export async function POST(request: NextRequest) {
     // notification failure must never fail the request.
     try {
       const profile = await getDoc<Record<string, unknown>>(COLLECTIONS.STUDENT_PROFILES, auth.uid);
-      const teacherId = profile?.primaryTeacherId as string | undefined;
+      // Most profiles have no primaryTeacherId: then every teacher and admin is told
+      const primary = (profile?.primaryTeacherId as string | undefined) || '';
+      const recipients = primary
+        ? [primary]
+        : (await queryDocs<Record<string, unknown> & { id: string }>(COLLECTIONS.USERS, [
+            { type: 'where', field: 'role', op: 'in', value: ['teacher', 'super_admin'] },
+          ])).filter((u) => u.isActive !== false).map((u) => u.id);
 
-      if (teacherId) {
+      for (const teacherId of recipients) {
         const studentName = (profile?.fullName as string) || 'A student';
         const pieceLabel = unit?.unitName ?? pieceName ?? 'practice';
         const link = whatsAppLink(

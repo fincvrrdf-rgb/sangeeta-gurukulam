@@ -65,7 +65,11 @@ export default function RecordingsListPage() {
   useEffect(() => {
     if (!user) return;
     apiFetch('/api/recordings')
-      .then((r) => r.json())
+      .then(async (r) => {
+        const data = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(data.error ?? `Could not load recordings (${r.status})`);
+        return data;
+      })
       .then((data) => setRecordings(Array.isArray(data) ? data : data.recordings ?? []))
       .catch((err) => setError(err.message ?? 'Failed to load recordings.'))
       .finally(() => setLoading(false));
